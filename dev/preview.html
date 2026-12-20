@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EVSE Charge Card — preview</title>
+<style>
+  body { margin: 0; font-family: Roboto, -apple-system, "Segoe UI", system-ui, sans-serif; }
+  .themes { display: flex; flex-wrap: wrap; }
+  .theme { flex: 1 1 400px; padding: 20px 16px 28px; }
+  .light {
+    --primary-background-color: #fafafa; --secondary-background-color: #ececec;
+    --card-background-color: #ffffff; --primary-text-color: #212121;
+    background: var(--primary-background-color); color: var(--primary-text-color);
+  }
+  .dark {
+    --primary-background-color: #111111; --secondary-background-color: #262626;
+    --card-background-color: #1c1c1c; --primary-text-color: #e1e1e1;
+    background: var(--primary-background-color); color: var(--primary-text-color);
+  }
+  .col { max-width: 390px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  h2 { font: 600 12px/1 inherit; letter-spacing: .1em; text-transform: uppercase; opacity: .5; margin: 0 0 2px 6px; }
+  .label { font-size: 11px; opacity: .5; margin: 6px 0 -8px 10px; }
+  #log { position: fixed; bottom: 8px; right: 8px; font: 11px ui-monospace, monospace; background: #000c; color: #fff;
+         padding: 6px 8px; border-radius: 8px; max-width: 60vw; }
+  #log:empty { display: none; }
+</style>
+</head>
+<body>
+<!--
+  Open this file in a browser (or serve the repo, e.g. `python3 -m http.server`, and open
+  /dev/preview.html). Drag the sliders and press Confirm: the service call shows bottom right.
+-->
+<div class="themes">
+  <section class="theme light"><div class="col" id="light"><h2>Light theme</h2></div></section>
+  <section class="theme dark"><div class="col" id="dark"><h2>Dark theme</h2></div></section>
+</div>
+<div id="log"></div>
+<script src="../custom_components/local_evse_charge_manager/frontend/evse-charge-card.js"></script>
+<script>
+  const D = 'local_evse_charge_manager';
+  const CARD = { image: '../examples/ioniq5.webp', car_position: 'left', headlight_position: '95.3% 50.9% 5%',
+    taillight_position: '4.3% 41.4%', charge_port_position: '8.4% 43.1%' };
+  const ago = (m) => new Date(Date.now() - m * 60000).toISOString();
+  const soon = (m) => new Date(Date.now() + m * 60000).toISOString();
+  const KIA = {
+    ev_driving_range: ['sensor', 'ev_range', 'mi'], ev_battery_percentage: ['sensor', 'ev_battery_level', '%'],
+    door_lock: ['lock', 'door_lock'], outside_temperature: ['sensor', 'outside_temperature', '°F'],
+    odometer: ['sensor', 'odometer', 'mi'], last_updated_at: ['sensor', 'last_updated_at'],
+    device_tracker_location: ['device_tracker', 'location'], trunk_is_open: ['binary_sensor', 'trunk'],
+    ev_charge_limits_dc: ['number', 'dc_charging_limit', '%'],
+  };
+
+  function mockHass(s, dark) {
+    const states = {}, entities = {};
+    const add = (id, platform, tk, device, state, attributes = {}) => {
+      entities[id] = { entity_id: id, platform, translation_key: tk, device_id: device };
+      states[id] = { entity_id: id, state: String(state), attributes };
+    };
+    const attrs = {
+      target: 70, requested_target: 70, daily_limit: 70, car_limit: 90, min_target: 20, trip_active: false,
+      soc_source: 'obd_ble', soc_estimated: false, soc_measured_at: ago(0), plugged: false, power_kw: null,
+      vehicle_devices: { obd_ble: 'obd1', kia_uvo: 'kia1' },
+      vehicle_entities: { obd_ble: { soc: 'sensor.obd_soc', aux_voltage: 'sensor.obd_12v', soh: 'sensor.obd_soh' } },
+      charger_entities: { status: 'sensor.charger_status', energy_session: 'sensor.charger_energy_session' },
+      ...s.attrs,
+    };
+    add('sensor.ev_status', D, 'status', 'mgr1', s.status, attrs);
+    add('sensor.ev_soc', D, 'state_of_charge', 'mgr1', s.soc, { unit_of_measurement: '%' });
+    add('switch.ev_managed', D, 'managed', 'mgr1', s.status === 'disabled' ? 'off' : 'on');
+    for (const [tk, [dom, suffix, unit]] of Object.entries(KIA)) {
+      const key = tk === 'device_tracker_location' ? 'location' : tk;
+      const v = s.kia && s.kia[key];
+      if (v === undefined) continue;
+      add(`${dom}.ioniq_5_${suffix}`, 'kia_uvo', key, 'kia1', v, unit ? { unit_of_measurement: unit } : {});
+    }
+    states['sensor.obd_12v'] = { state: String(s.v12 ?? 12.7), attributes: { unit_of_measurement: 'V' } };
+    states['sensor.obd_soh'] = { state: '97.6', attributes: { unit_of_measurement: '%' } };
+    states['sensor.charger_energy_session'] = { state: String(s.kwh ?? 0), attributes: { unit_of_measurement: 'kWh' } };
+    return {
+      states, entities, devices: { mgr1: { name: 'Ioniq 5' }, kia1: { name: 'IONIQ 5' } },
+      locale: { language: 'en-US' }, language: 'en', themes: { darkMode: !!dark },
+      callService: (d, svc, data) => {
+        document.getElementById('log').textContent = `${d}.${svc} ${JSON.stringify(data)}`;
+        return Promise.resolve();
+      },
+    };
+  }
+
+  const kia = { ev_driving_range: 168, ev_battery_percentage: 64, door_lock: 'locked', outside_temperature: 38,
+    odometer: 12480, last_updated_at: ago(6), location: 'home', ev_charge_limits_dc: 90 };
+  const scenarios = [
+    ['Charging to the daily limit', { status: 'charging', soc: 64, kwh: 9.3, kia: { ...kia },
+      attrs: { charger_state: 'charging', plugged: true, power_kw: 7.2, estimated_completion: soon(55) } }],
+    ['Held at the daily limit', { status: 'holding', soc: 70, kwh: 14.1, kia: { ...kia, ev_driving_range: 184 },
+      attrs: { charger_state: 'suspended_evse', plugged: true, held_by_us: true } }],
+    ['Trip target 90 %, charging (estimated from the cloud)', { status: 'charging', soc: 81, kwh: 8.6,
+      kia: { ...kia, ev_driving_range: 212, last_updated_at: ago(24) },
+      attrs: { target: 90, trip_active: true, trip_target: 90, charger_state: 'charging', plugged: true,
+        power_kw: 11.0, soc_source: 'kia_uvo', soc_estimated: true, soc_measured_at: ago(24), estimated_completion: soon(38) } }],
+    ['Parked, OBD-II only (no cloud)', { status: 'unplugged', soc: 58, v12: 11.9,
+      attrs: { vehicle_devices: { obd_ble: 'obd1' }, charger_state: 'unplugged', soc_measured_at: ago(45) } }],
+  ];
+  for (const col of ['light', 'dark']) {
+    const host = document.getElementById(col);
+    for (const [label, s] of scenarios) {
+      const l = document.createElement('div'); l.className = 'label'; l.textContent = label; host.appendChild(l);
+      const card = document.createElement('evse-charge-card');
+      card.setConfig(CARD);
+      host.appendChild(card);
+      card.hass = mockHass(s, col === 'dark');
+    }
+  }
+</script>
+</body>
+</html>

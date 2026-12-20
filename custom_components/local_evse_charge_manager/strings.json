@@ -1,0 +1,259 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Your car",
+        "description": "Where should the car's state of charge come from? Choose more than one and the most recent reading is used.",
+        "data": {
+          "name": "Name",
+          "vehicle_sources": "Vehicle data"
+        }
+      },
+      "obd_ble": {
+        "title": "OBD-II over Bluetooth",
+        "description": "Choose the car's device from the ELM327 OBD-II BLE integration. The state-of-charge sensor is found automatically from the imported OBDb signals.",
+        "data": {
+          "obd_device": "OBD-II device",
+          "obd_soc_entity": "State-of-charge sensor (optional)"
+        },
+        "data_description": {
+          "obd_soc_entity": "Only if the wrong sensor is picked. Prefer the 'display' or 'dashboard' value over the BMS value: it matches what the car shows and what its own charge limit uses."
+        }
+      },
+      "kia_uvo": {
+        "title": "Hyundai / Kia Connect",
+        "description": "Choose the car's device from the Kia Uvo / Hyundai Bluelink integration.",
+        "data": {
+          "kia_uvo_device": "Car"
+        }
+      },
+      "entity": {
+        "title": "Your own sensors",
+        "data": {
+          "soc_entity": "State-of-charge sensor (%)",
+          "plug_entity": "Plugged-in sensor (optional)"
+        }
+      },
+      "charger": {
+        "title": "Charger",
+        "description": "How should charging be suspended and resumed?",
+        "data": {
+          "charger_type": "Charger control"
+        }
+      },
+      "charger_ocpp": {
+        "title": "OCPP charger",
+        "description": "Choose your charger from the OCPP integration.",
+        "data": {
+          "charger_device": "Charger",
+          "control_method": "How to suspend charging",
+          "connector": "Connector (optional)"
+        },
+        "data_description": {
+          "control_method": "'Session current limit' keeps the session open at 0 A and needs the charger's Smart Charging support. Use the others only if your charger doesn't offer it.",
+          "connector": "Only for chargers with more than one connector. Defaults to 1."
+        }
+      },
+      "charger_switch": {
+        "title": "Charger switch",
+        "description": "A switch that pauses charging when off, such as a 'charging enabled' switch from your charger's integration.",
+        "data": {
+          "switch_entity": "Switch",
+          "status_entity": "Charger status sensor (optional)",
+          "power_entity": "Charging power sensor (optional)",
+          "energy_entity": "Energy meter (optional)"
+        }
+      },
+      "charger_kia": {
+        "title": "Hyundai / Kia Connect charging",
+        "description": "Asks the car, through Hyundai/Kia's servers, to stop or start charging. Works with any charger, but commands can take a minute or more and count toward your account's daily limit.",
+        "data": {
+          "charger_device": "Car"
+        }
+      },
+      "limits": {
+        "title": "Limits",
+        "description": "Set the car limit to the AC charge limit set in the car itself.",
+        "data": {
+          "car_limit": "Car's charge limit",
+          "daily_limit": "Daily charge limit",
+          "min_target": "Lowest target allowed",
+          "drive_drop": "Drop that counts as a drive",
+          "resume_margin": "Resume below target by",
+          "unknown_soc": "If the state of charge is unknown",
+          "battery_capacity": "Usable battery capacity (optional)",
+          "charge_efficiency": "Charging efficiency",
+          "cloud_refresh_minutes": "Refresh cloud data while charging every"
+        },
+        "data_description": {
+          "car_limit": "The car stops by itself here, so the slider goes no higher.",
+          "daily_limit": "Charging is suspended here every day, unless you confirm a different target.",
+          "drive_drop": "A trip target goes back to the daily limit once the car has been unplugged and its charge has fallen this far below its highest point.",
+          "resume_margin": "After suspending, charging resumes only once the car is this far below the target.",
+          "battery_capacity": "With this and a charger energy meter, the charge is estimated between readings and a finish time is shown. Ioniq 5 / EV6 long range: about 74 kWh (77.4 gross).",
+          "charge_efficiency": "Share of the energy from the charger that reaches the battery. 0.9 is typical for AC charging.",
+          "cloud_refresh_minutes": "Only with Hyundai / Kia Connect, and only while charging toward a target below the car limit. 0 turns it off."
+        }
+      }
+    },
+    "error": {
+      "no_source": "Choose at least one source.",
+      "obd_no_soc": "No state-of-charge sensor was found on that device. Import the car's OBDb profile in the ELM327 OBD-II BLE integration, or choose the sensor yourself.",
+      "kia_no_soc": "That car has no EV battery level sensor.",
+      "kia_no_charging": "That car has no charging or plugged-in sensors.",
+      "ocpp_not_charger": "That device isn't an OCPP charger.",
+      "ocpp_no_session_limit": "That charger has no Session Current Limit. It needs Smart Charging support and a recent version of the OCPP integration. Try 'Maximum current' instead.",
+      "ocpp_no_max_current": "That charger has no Maximum Current entity.",
+      "ocpp_no_charge_control": "That charger has no Charge Control switch.",
+      "ocpp_no_status": "That charger has no status sensor.",
+      "daily_above_car": "The daily limit can't be above the car's limit.",
+      "min_above_daily": "The lowest target can't be above the daily limit."
+    },
+    "abort": {
+      "already_configured": "This charger is already managed.",
+      "obd_missing": "Set up the ELM327 OBD-II BLE integration (github.com/tronikos/elm327_obdii_ble) with your car's OBDb profile first.",
+      "kia_missing": "Set up the Kia Uvo / Hyundai Bluelink integration first.",
+      "ocpp_missing": "Set up the OCPP integration (github.com/lbbrhzn/ocpp) and connect your charger to it first."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Charge limits and behaviour",
+        "data": {
+          "car_limit": "Car's charge limit",
+          "daily_limit": "Daily charge limit",
+          "min_target": "Lowest target allowed",
+          "drive_drop": "Drop that counts as a drive",
+          "resume_margin": "Resume below target by",
+          "unknown_soc": "If the state of charge is unknown",
+          "battery_capacity": "Usable battery capacity",
+          "charge_efficiency": "Charging efficiency",
+          "cloud_refresh_minutes": "Refresh cloud data while charging every",
+          "control_method": "How to suspend charging",
+          "resume_current": "Current when resuming",
+          "status_entity": "Charger status sensor",
+          "power_entity": "Charging power sensor",
+          "energy_entity": "Energy meter"
+        },
+        "data_description": {
+          "car_limit": "The car stops by itself here, so the slider goes no higher.",
+          "daily_limit": "Charging is suspended here every day, unless you confirm a different target.",
+          "drive_drop": "A trip target goes back to the daily limit once the car has been unplugged and its charge has fallen this far below its highest point.",
+          "resume_margin": "After suspending, charging resumes only once the car is this far below the target.",
+          "battery_capacity": "With this and a charger energy meter, the charge is estimated between readings and a finish time is shown.",
+          "resume_current": "Leave empty to use the charger's maximum.",
+          "status_entity": "Only if the right sensor isn't found automatically.",
+          "power_entity": "Only if the right sensor isn't found automatically.",
+          "energy_entity": "A cumulative meter (kWh). Only if the right sensor isn't found automatically."
+        }
+      }
+    },
+    "error": {
+      "daily_above_car": "The daily limit can't be above the car's limit.",
+      "min_above_daily": "The lowest target can't be above the daily limit."
+    }
+  },
+  "selector": {
+    "vehicle_sources": {
+      "options": {
+        "obd_ble": "OBD-II over Bluetooth (ELM327 OBD-II BLE)",
+        "kia_uvo": "Hyundai / Kia Connect (kia_uvo)",
+        "entity": "A sensor I choose"
+      }
+    },
+    "charger_type": {
+      "options": {
+        "ocpp": "OCPP charger (local)",
+        "kia_uvo_cloud": "Hyundai / Kia Connect (cloud)",
+        "switch": "A switch"
+      }
+    },
+    "control_method": {
+      "options": {
+        "session_limit": "Session current limit (recommended)",
+        "max_current": "Maximum current",
+        "charge_control": "Stop and restart the session"
+      }
+    },
+    "unknown_soc": {
+      "options": {
+        "charge": "Let it charge (to the car's limit)",
+        "hold": "Hold charging"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "disabled": "Off",
+          "unplugged": "Unplugged",
+          "charging": "Charging",
+          "holding": "Held at target",
+          "complete": "Complete",
+          "waiting": "Waiting",
+          "no_data": "No battery data",
+          "charger_offline": "Charger offline",
+          "fault": "Charger fault"
+        }
+      },
+      "state_of_charge": { "name": "State of charge" },
+      "charge_target": { "name": "Charge target" },
+      "estimated_completion": { "name": "Estimated completion" },
+      "charger_state": {
+        "name": "Charger state",
+        "state": {
+          "unknown": "Unknown",
+          "unavailable": "Unavailable",
+          "unplugged": "Unplugged",
+          "plugged": "Plugged in",
+          "charging": "Charging",
+          "suspended_ev": "Paused by car",
+          "suspended_evse": "Paused by charger",
+          "faulted": "Fault"
+        }
+      }
+    },
+    "number": {
+      "requested_target": { "name": "Target to confirm" },
+      "daily_limit": { "name": "Daily charge limit" },
+      "car_limit": { "name": "Car's charge limit" }
+    },
+    "button": {
+      "confirm_target": { "name": "Confirm target" },
+      "reset_target": { "name": "Back to daily limit" }
+    },
+    "switch": {
+      "managed": { "name": "Charge management" }
+    },
+    "binary_sensor": {
+      "trip_active": { "name": "Trip target" },
+      "holding": { "name": "Charging held" }
+    }
+  },
+  "services": {
+    "set_charge_target": {
+      "name": "Set charge target",
+      "description": "Charge to this level. Anything other than the daily limit is a trip target, which goes back to the daily limit after the car is driven.",
+      "fields": {
+        "target": { "name": "Target", "description": "Charge level in percent. Kept between the lowest target and the car's limit." },
+        "device_id": { "name": "Charge manager", "description": "Which car, if you manage more than one." },
+        "config_entry_id": { "name": "Config entry", "description": "Alternative to choosing the device." }
+      }
+    },
+    "reset_charge_target": {
+      "name": "Back to daily limit",
+      "description": "Drop the trip target and charge to the daily limit again.",
+      "fields": {
+        "device_id": { "name": "Charge manager", "description": "Which car, if you manage more than one." },
+        "config_entry_id": { "name": "Config entry", "description": "Alternative to choosing the device." }
+      }
+    }
+  },
+  "exceptions": {
+    "which_car": { "message": "More than one car is managed: choose which one." },
+    "not_found": { "message": "No charge manager found for that device or entry." }
+  }
+}

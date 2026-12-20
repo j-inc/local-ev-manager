@@ -1,0 +1,18 @@
+The dashboard card is based on HMG Card (https://github.com/j-inc/hmg-card), MIT License.
+
+The card bundles icon path data from Material Design Icons
+(https://pictogrammers.com/library/mdi/), licensed under the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0).
+
+The card's visual style is inspired by Bubble Card (https://github.com/Clooos/Bubble-Card).
+No Bubble Card code is included.
+
+This integration works with, but includes no code from:
+  - OCPP for Home Assistant (https://github.com/lbbrhzn/ocpp)
+  - ELM327 OBD-II BLE (https://github.com/tronikos/elm327_obdii_ble)
+  - Kia Uvo / Hyundai Bluelink (https://github.com/Hyundai-Kia-Connect/kia_uvo)
+Vehicle signal definitions come from OBDb (https://github.com/OBDb, CC BY-SA 4.0) through
+the ELM327 OBD-II BLE integration; none are redistributed here.
+
+Not affiliated with or endorsed by Hyundai Motor Company, Kia Corporation, the Open Charge
+Alliance, or any of the projects above. Product names are trademarks of their respective owners.
