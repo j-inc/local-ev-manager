@@ -1,6 +1,6 @@
 /* EVSE Charge Card — built file, edit card/evse-charge-card.js and run scripts/build_card.py. Icons: Material Design Icons (Apache-2.0). */
 /*
- * EVSE Charge Card — the dashboard card for EV Charge Manager.
+ * EVSE Charge Card — the dashboard card for Local EV Manager.
  *
  *   type: custom:evse-charge-card
  *
@@ -1477,7 +1477,7 @@ if (!window.customCards.some((c) => c.type === 'evse-charge-card')) {
     name: 'EVSE Charge Card',
     description: 'EV range, battery and status, with a charge-target slider if charging control is on.',
     preview: true,
-    documentationURL: 'https://github.com/j-inc/ev-charge-manager',
+    documentationURL: 'https://github.com/j-inc/local-ev-manager',
   });
 }
 

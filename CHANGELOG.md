@@ -2,7 +2,7 @@
 
 ## 0.2.0
 
-HMG Card and Local EVSE Charge Manager are now one project, **EV Charge Manager**. See
+HMG Card and Local EVSE Charge Manager are now one project, **Local EV Manager**. See
 [docs/MIGRATING.md](docs/MIGRATING.md) if you used either.
 
 - **Choose read-only or charging control** when adding a car. Read-only shows the car and never sends a

@@ -78,8 +78,8 @@ adds the energy the charger has delivered since the last reading, and stops on t
 
 ## 3. The integration
 
-1. Install **EV Charge Manager** (see the [README](../README.md#installation)) and restart.
-2. Go to **Settings → Devices & services → Add integration → EV Charge Manager**.
+1. Install **Local EV Manager** (see the [README](../README.md#installation)) and restart.
+2. Go to **Settings → Devices & services → Add integration → Local EV Manager**.
 3. Choose **Read-only** or **Charging control**, your car data source(s) and your car's device(s).
 4. With charging control, also choose your charger and how to suspend charging, then set the **car's
    charge limit** (the limit set in the car) and your **daily limit**.

@@ -1,4 +1,4 @@
-"""EV Charge Manager.
+"""Local EV Manager.
 
 Shows your EV on a dashboard card and, if you choose so at setup, controls its
 charging too:

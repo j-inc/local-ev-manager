@@ -1,11 +1,11 @@
-"""Constants for EV Charge Manager."""
+"""Constants for Local EV Manager."""
 
 from __future__ import annotations
 
 from typing import Final
 
 DOMAIN: Final = "local_evse_charge_manager"
-NAME: Final = "EV Charge Manager"
+NAME: Final = "Local EV Manager"
 VERSION: Final = "0.2.0"
 
 # ----- config entry data (set up once) ---------------------------------------

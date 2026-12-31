@@ -1,6 +1,6 @@
 {
   "domain": "local_evse_charge_manager",
-  "name": "EV Charge Manager",
+  "name": "Local EV Manager",
   "after_dependencies": [
     "http",
     "frontend",
@@ -12,10 +12,10 @@
     "@j-inc"
   ],
   "config_flow": true,
-  "documentation": "https://github.com/j-inc/ev-charge-manager",
+  "documentation": "https://github.com/j-inc/local-ev-manager",
   "integration_type": "service",
   "iot_class": "local_push",
-  "issue_tracker": "https://github.com/j-inc/ev-charge-manager/issues",
+  "issue_tracker": "https://github.com/j-inc/local-ev-manager/issues",
   "requirements": [],
   "version": "0.2.0"
 }

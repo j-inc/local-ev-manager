@@ -1,7 +1,7 @@
 ## Disclaimer
 This was a quick project built by Claude (albeit briefly reviewed by me), and by downloading you agree to use at your own risk and that you are solely responsible for any consequences that result from the adoption of this code.
 
-# EV Charge Manager
+# Local EV Manager
 
 A Home Assistant integration and dashboard card for your EV. When you add a car, you choose what it
 should do:
@@ -42,6 +42,37 @@ integration's state-of-charge sensor works too.
 The card can only show what your sources report. With Hyundai / Kia Connect, that's what the automaker
 makes available to *your* car under *your* plan; whatever is missing is hidden.
 
+### Running it fully local
+
+Charging control can run entirely on your own network, with no automaker or charger account. That takes
+two things: **Bluetooth (BLE)** to read the car and **OCPP** to control the charger.
+
+| Part | What it has to do |
+|---|---|
+| **OBD-II dongle** | Be ELM327-compatible with **Bluetooth Low Energy**, and support switching CAN headers (`ATSH`), which some very cheap clones don't. Classic Bluetooth, Wi-Fi and USB dongles won't work |
+| **Bluetooth near the car** | Reach the dongle where the car is parked: Home Assistant's own adapter, or an [ESPHome Bluetooth proxy](docs/BLE_PROXY.md) with active connections turned on |
+| **ELM327 OBD-II BLE** integration | Read the car. It needs Home Assistant **2026.11+** and an [OBDb](https://github.com/OBDb) profile for your car that includes the state of charge |
+| **Charger with OCPP** | Let you set its OCPP server address, and reach Home Assistant over your network (`ws://<home-assistant-ip>:9000/<charger-id>`). OCPP 1.6 with **Smart Charging** is best; without it, see [the other ways to suspend charging](#choosing-how-to-suspend-charging-ocpp) |
+| **OCPP** integration | Act as the charger's server inside Home Assistant |
+
+When you add the car, choose **OBD-II over Bluetooth** as the only vehicle data and **OCPP charger
+(local)** as the charger. For a local **read-only** setup, you only need the Bluetooth half.
+
+- **Internet is only needed for setup:** to install and update the integrations, and to download your car's
+  OBDb profile.
+- **What you give up:** range, locks, location, climate and door or tire warnings come from the Hyundai /
+  Kia cloud. The card shows the charge level instead of the range and hides the rest. 12V battery, battery
+  health and odometer still appear if your car's OBDb profile has them.
+- **You enter the car's own charge limit yourself,** because only the cloud reports it.
+- **The car is only read while it's awake,** which includes while it's charging. When it's asleep, the card
+  shows the last reading and how old it is.
+- **The charger's own app may stop working.** Many chargers accept only one OCPP server.
+
+Adding Hyundai / Kia Connect as a second source brings the missing data back, but the car's data then
+also comes through the cloud. Charging commands still go over OCPP.
+
+### Setup guides
+
 See **[docs/SETUP.md](docs/SETUP.md)** for step-by-step setup, including OCPP and the OBD-II dongle.
 **[docs/BLE_PROXY.md](docs/BLE_PROXY.md)** covers the Bluetooth proxy.
 
@@ -49,22 +80,22 @@ See **[docs/SETUP.md](docs/SETUP.md)** for step-by-step setup, including OCPP an
 
 ### Marketplace (custom repository)
 
-[![Open your Home Assistant instance and add this repository to the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=j-inc&repository=ev-charge-manager&category=integration)
+[![Open your Home Assistant instance and add this repository to the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=j-inc&repository=local-ev-manager&category=integration)
 
 1. Select the button above, or go to **Settings → Marketplace → Add from link** and enter
-   `j-inc/ev-charge-manager` with the type **Integration**.
-2. Install **EV Charge Manager** and restart Home Assistant.
+   `j-inc/local-ev-manager` with the type **Integration**.
+2. Install **Local EV Manager** and restart Home Assistant.
 
 ### Manual
 
 Copy `custom_components/local_evse_charge_manager` into `/config/custom_components/` and restart
-Home Assistant.
+Home Assistant. The folder keeps the integration's original internal name.
 
 ### Set it up
 
 [![Add the integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=local_evse_charge_manager)
 
-Go to **Settings → Devices & services → Add integration → EV Charge Manager**, then:
+Go to **Settings → Devices & services → Add integration → Local EV Manager**, then:
 
 1. **Read-only or charging control**, and where the state of charge comes from.
 2. **Car device(s):** pick the OBD-II device and/or the Hyundai / Kia car. The right sensors are

@@ -1,6 +1,6 @@
 # Moving from HMG Card or Local EVSE Charge Manager
 
-EV Charge Manager replaces both. They were separate repositories; now one integration serves the card
+Local EV Manager replaces both. They were separate repositories; now one integration serves the card
 and optionally controls charging.
 
 ## From HMG Card (or Ioniq 5 Card)
@@ -9,8 +9,8 @@ HMG Card was only a card. It's now part of an integration, so you add the integr
 Your dashboards don't need to change: `custom:hmg-card` and `custom:ioniq5-card` keep working with
 the same options.
 
-1. Install **EV Charge Manager** (see the [README](../README.md#installation)) and restart Home Assistant.
-2. Go to **Settings → Devices & services → Add integration → EV Charge Manager**. Choose
+1. Install **Local EV Manager** (see the [README](../README.md#installation)) and restart Home Assistant.
+2. Go to **Settings → Devices & services → Add integration → Local EV Manager**. Choose
    **Read-only** and **Hyundai / Kia Connect**, then your car.
 3. Remove **HMG Card** from the Marketplace, or delete `/config/www/hmg-card.js` if you copied it by
    hand. Under **Settings → Dashboards → ⋮ → Resources**, delete any entry ending in `hmg-card.js` or
@@ -32,7 +32,7 @@ stays on**.
 
 1. In the Marketplace, remove the old repository's download, but **don't delete the integration** under
    **Devices & services**.
-2. Install **EV Charge Manager** and restart Home Assistant. If you installed by hand, replace the
+2. Install **Local EV Manager** and restart Home Assistant. If you installed by hand, replace the
    `custom_components/local_evse_charge_manager` folder instead.
 
 > [!IMPORTANT]
