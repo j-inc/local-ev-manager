@@ -1,4 +1,5 @@
-The dashboard card is based on HMG Card (https://github.com/j-inc/hmg-card), MIT License.
+This project joins HMG Card (https://github.com/j-inc/hmg-card) and Local EVSE Charge Manager,
+both MIT License.
 
 The card bundles icon path data from Material Design Icons
 (https://pictogrammers.com/library/mdi/), licensed under the Apache License 2.0

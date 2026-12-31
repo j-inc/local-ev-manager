@@ -1,4 +1,4 @@
-"""Base entity for the charge manager's device."""
+"""Base entity for the integration's device."""
 
 from __future__ import annotations
 
@@ -6,16 +6,16 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import Entity
 
 from .const import DOMAIN, NAME, VERSION
-from .manager import ChargeManager
+from .monitor import ChargeMonitor
 
 
 class ManagerEntity(Entity):
-    """An entity that follows the manager's evaluations."""
+    """An entity that follows the monitor's or manager's evaluations."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
 
-    def __init__(self, manager: ChargeManager, key: str) -> None:
+    def __init__(self, manager: ChargeMonitor, key: str) -> None:
         self.manager = manager
         self._attr_translation_key = key
         self._attr_unique_id = f"{manager.entry.entry_id}_{key}"
@@ -23,7 +23,7 @@ class ManagerEntity(Entity):
             identifiers={(DOMAIN, manager.entry.entry_id)},
             name=manager.entry.title,
             manufacturer=NAME,
-            model=f"{manager.charger.label} · " + " + ".join(s.label for s in manager.sources),
+            model=manager.model,
             sw_version=VERSION,
             entry_type=DeviceEntryType.SERVICE,
         )

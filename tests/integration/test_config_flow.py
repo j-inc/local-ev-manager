@@ -11,10 +11,12 @@ from homeassistant.helpers import entity_registry as er
 from .conftest import Rig, setup_manager
 
 
-async def _start(hass: HomeAssistant, sources: list[str]):
+async def _start(hass: HomeAssistant, sources: list[str], mode: str = "control"):
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     assert result["type"] is FlowResultType.FORM and result["step_id"] == "user"
-    return await hass.config_entries.flow.async_configure(result["flow_id"], {"name": "Ioniq 5", "vehicle_sources": sources})
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"name": "Ioniq 5", "mode": mode, "vehicle_sources": sources}
+    )
 
 
 async def test_full_flow_obd_kia_ocpp(hass: HomeAssistant, rig: Rig) -> None:

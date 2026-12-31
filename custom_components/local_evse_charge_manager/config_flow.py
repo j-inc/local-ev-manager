@@ -1,14 +1,23 @@
-"""Set up a car + charger pair, and change its limits later."""
+"""Set up a car, read-only or with charging control, and change that later."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers import device_registry as dr, selector as sel
 
 from .charger import KiaUvoCloudCharger, OcppCharger
@@ -30,6 +39,7 @@ from .const import (
     CONF_ENERGY_ENTITY,
     CONF_KIA_DEVICE,
     CONF_MIN_TARGET,
+    CONF_MODE,
     CONF_OBD_DEVICE,
     CONF_OBD_SOC_ENTITY,
     CONF_PLUG_ENTITY,
@@ -50,12 +60,24 @@ from .const import (
     DEFAULT_RESUME_MARGIN,
     DEFAULT_UNKNOWN_SOC,
     DOMAIN,
+    LEGACY_MODE,
     METHOD_SESSION_LIMIT,
+    MODE_CONTROL,
+    MODE_MONITOR,
+    MODES,
     OCPP_METHODS,
+    SOURCE_KIA,
     SOURCE_OBD,
     VEHICLE_SOURCES,
 )
+from .manager import ChargeManager
 from .vehicle import KiaUvoSource, ObdBleSource
+
+_LOGGER = logging.getLogger(__name__)
+
+# Where each vehicle source keeps what identifies the car.
+SOURCE_ID_KEYS = {SOURCE_KIA: CONF_KIA_DEVICE, SOURCE_OBD: CONF_OBD_DEVICE}
+VEHICLE_KEYS = {CONF_NAME, CONF_VEHICLE_SOURCES, CONF_OBD_DEVICE, CONF_OBD_SOC_ENTITY, CONF_KIA_DEVICE, CONF_SOC_ENTITY, CONF_PLUG_ENTITY}
 
 PERCENT = sel.NumberSelector(sel.NumberSelectorConfig(min=1, max=100, step=1, unit_of_measurement="%", mode=sel.NumberSelectorMode.SLIDER))
 
@@ -128,13 +150,20 @@ def check_behaviour(data: dict[str, Any]) -> dict[str, str]:
 
 
 class ChargeManagerConfigFlow(ConfigFlow, domain=DOMAIN):
-    """One entry per car + charger pair."""
+    """One entry per car: read-only, or paired with a charger."""
 
     VERSION = 1
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
         self._pending: list[str] = []
+        self._unique_id: str | None = None
+
+    @classmethod
+    @callback
+    def async_supports_options_flow(cls, config_entry: ConfigEntry) -> bool:
+        """Every option is about charging control; read-only has none."""
+        return config_entry.data.get(CONF_MODE, LEGACY_MODE) == MODE_CONTROL
 
     @staticmethod
     @callback
@@ -150,15 +179,17 @@ class ChargeManagerConfigFlow(ConfigFlow, domain=DOMAIN):
             if not chosen:
                 errors[CONF_VEHICLE_SOURCES] = "no_source"
             else:
-                self._data = {CONF_NAME: user_input[CONF_NAME], CONF_VEHICLE_SOURCES: chosen}
+                self._data = {CONF_NAME: user_input[CONF_NAME], CONF_MODE: user_input[CONF_MODE], CONF_VEHICLE_SOURCES: chosen}
                 self._pending = list(chosen)
                 return await self._next_source()
+        available = [s for s, domain in ((SOURCE_OBD, "elm327_obdii_ble"), (SOURCE_KIA, "kia_uvo")) if _has_devices(self.hass, domain)]
         return self.async_show_form(
             step_id="user",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_NAME, default="EV"): str,
-                    vol.Required(CONF_VEHICLE_SOURCES, default=[SOURCE_OBD]): _select(VEHICLE_SOURCES, CONF_VEHICLE_SOURCES, True),
+                    vol.Required(CONF_MODE, default=MODE_MONITOR): _select(MODES, CONF_MODE),
+                    vol.Required(CONF_VEHICLE_SOURCES, default=available or [SOURCE_OBD]): _select(VEHICLE_SOURCES, CONF_VEHICLE_SOURCES, True),
                 }
             ),
             errors=errors,
@@ -166,6 +197,8 @@ class ChargeManagerConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _next_source(self) -> ConfigFlowResult:
         if not self._pending:
+            if self._data[CONF_MODE] == MODE_MONITOR:
+                return await self._finish_monitor()
             return await self.async_step_charger()
         return await getattr(self, f"async_step_{self._pending.pop(0)}")()
 
@@ -263,8 +296,7 @@ class ChargeManagerConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "ocpp_no_status"
             else:
                 self._data.update(user_input)
-                await self.async_set_unique_id(f"{charger.cpid}:{connector or 1}")
-                self._abort_if_unique_id_configured()
+                await self._claim(f"{charger.cpid}:{connector or 1}")
                 return await self.async_step_limits()
         return self.async_show_form(
             step_id="charger_ocpp",
@@ -281,8 +313,7 @@ class ChargeManagerConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_charger_switch(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             self._data.update(user_input)
-            await self.async_set_unique_id(f"switch:{user_input[CONF_SWITCH_ENTITY]}")
-            self._abort_if_unique_id_configured()
+            await self._claim(f"switch:{user_input[CONF_SWITCH_ENTITY]}")
             return await self.async_step_limits()
         return self.async_show_form(
             step_id="charger_switch",
@@ -309,8 +340,7 @@ class ChargeManagerConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "kia_no_charging"
             else:
                 self._data.update(user_input)
-                await self.async_set_unique_id(f"{CHARGER_KIA_CLOUD}:{user_input[CONF_CHARGER_DEVICE]}")
-                self._abort_if_unique_id_configured()
+                await self._claim(f"{CHARGER_KIA_CLOUD}:{user_input[CONF_CHARGER_DEVICE]}")
                 return await self.async_step_limits()
         return self.async_show_form(
             step_id="charger_kia",
@@ -325,8 +355,10 @@ class ChargeManagerConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             errors = check_behaviour(user_input)
             if not errors:
-                return self.async_create_entry(title=self._data[CONF_NAME], data=self._data, options=user_input)
+                return await self._finish(user_input)
         suggested: dict[str, Any] = dict(user_input or {})
+        if not suggested and self.source == SOURCE_RECONFIGURE:
+            suggested = dict(self._get_reconfigure_entry().options)  # limits from last time, if any
         if not suggested and self._data.get(CONF_KIA_DEVICE):
             kia = KiaUvoSource(self.hass, self._data[CONF_KIA_DEVICE])
             kia.resolve()
@@ -336,6 +368,69 @@ class ChargeManagerConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="limits",
             data_schema=behaviour_schema(suggested, charger_type=None),
             errors=errors,
+        )
+
+
+    # ----- finish ---------------------------------------------------------------------
+
+    async def _claim(self, unique_id: str) -> None:
+        """Make sure no other entry uses this charger (or, read-only, this car)."""
+        self._unique_id = unique_id
+        if self.source != SOURCE_RECONFIGURE:
+            await self.async_set_unique_id(unique_id)
+            self._abort_if_unique_id_configured()
+            return
+        entry = self._get_reconfigure_entry()
+        for other in self.hass.config_entries.async_entries(DOMAIN):
+            if other.entry_id != entry.entry_id and other.unique_id == unique_id:
+                raise AbortFlow("already_configured")
+
+    async def _finish_monitor(self) -> ConfigFlowResult:
+        first = self._data[CONF_VEHICLE_SOURCES][0]
+        await self._claim(f"{MODE_MONITOR}:{self._data[SOURCE_ID_KEYS.get(first, CONF_SOC_ENTITY)]}")
+        return await self._finish(None)
+
+    async def _finish(self, options: dict[str, Any] | None) -> ConfigFlowResult:
+        if self.source != SOURCE_RECONFIGURE:
+            return self.async_create_entry(title=self._data[CONF_NAME], data=self._data, options=options or {})
+
+        entry = self._get_reconfigure_entry()
+        manager = getattr(entry, "runtime_data", None) if entry.state is ConfigEntryState.LOADED else None
+        if isinstance(manager, ChargeManager):
+            # The charger may be suspended by us: never walk away from that.
+            try:
+                await manager.async_release_control()
+            except Exception as err:  # noqa: BLE001 - whatever went wrong, control must stay
+                _LOGGER.warning("Couldn't lift the hold on the charger: %s", err)
+                return self.async_abort(reason="release_failed")
+        # A loaded entry whose data changes is reloaded by its update listener.
+        reloads_itself = entry.state is ConfigEntryState.LOADED and dict(entry.data) != self._data
+        self.hass.config_entries.async_update_entry(
+            entry,
+            data=self._data,
+            # Keep the limits when going read-only, so they're there on the way back.
+            options=dict(entry.options) if options is None else {**entry.options, **options},
+            unique_id=self._unique_id,
+        )
+        if not reloads_itself:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_abort(reason="reconfigure_successful")
+
+    # ----- reconfigure ------------------------------------------------------------------
+
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Switch between read-only and charging control, or choose another charger."""
+        entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            mode = user_input[CONF_MODE]
+            self._data = {k: v for k, v in entry.data.items() if k in VEHICLE_KEYS} | {CONF_MODE: mode}
+            return await (self.async_step_charger() if mode == MODE_CONTROL else self._finish_monitor())
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_MODE, default=entry.data.get(CONF_MODE, LEGACY_MODE)): _select(MODES, CONF_MODE)}
+            ),
+            description_placeholders={"name": entry.title},
         )
 
 

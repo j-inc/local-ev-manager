@@ -1,21 +1,21 @@
 /*
- * EVSE Charge Card — the dashboard card for Local EVSE Charge Manager.
+ * EVSE Charge Card — the dashboard card for EV Charge Manager.
  *
  *   type: custom:evse-charge-card
  *
- * Based on HMG Card (https://github.com/j-inc/hmg-card): the same hero, battery
- * bar and status buttons, plus charger and OBD-II data, and a charge-target
- * slider with a Confirm button at the bottom.
+ * This is also what used to be HMG Card, and Ioniq 5 Card before that:
+ * custom:hmg-card and custom:ioniq5-card still work as aliases.
  *
- * It finds everything by itself from the charge manager's device. Car data from
- * the Hyundai / Kia Connect integration and from the ELM327 OBD-II BLE
- * integration is used when the manager is set up with them; anything missing
- * is hidden.
+ * It finds everything by itself from the integration's device and follows its
+ * mode. Read-only: range, battery bar and status buttons. Charging control: also
+ * the charger, and a charge-target slider with a Confirm button at the bottom.
+ * Car data from the Hyundai / Kia Connect and ELM327 OBD-II BLE integrations is
+ * used when the car is set up with them; anything missing is hidden.
  *
  * Served by the integration itself: there is nothing separate to install.
  */
 
-const EVSE_CARD_VERSION = '0.1.0';
+const EVSE_CARD_VERSION = '0.2.0';
 const DOMAIN = 'local_evse_charge_manager';
 
 const ICONS = __ICONS__;
@@ -35,7 +35,7 @@ const MGR = {
   held: ['binary_sensor', 'holding'],
 };
 
-/* kia_uvo entities, as in HMG Card. slot: [domain, translation_key, default entity-id suffix] */
+/* kia_uvo entities. slot: [domain, translation_key, default entity-id suffix] */
 const SLOTS = {
   battery:         ['sensor', 'ev_battery_percentage', 'ev_battery_level'],
   range:           ['sensor', 'ev_driving_range', 'ev_range'],
@@ -674,10 +674,10 @@ class EvseChargeCard extends HTMLElement {
 
   static getConfigForm() {
     const labels = {
-      device: 'Charge manager',
+      device: 'Car',
       name: 'Name',
       chips: 'Buttons',
-      slider: 'Show the charge target slider',
+      slider: 'Show the charge target slider (charging control only)',
       slider_step: 'Slider step',
       show_ok: 'Show buttons that have nothing to report',
       aux_battery_warning: 'Warn when 12V battery is below',
@@ -787,14 +787,18 @@ class EvseChargeCard extends HTMLElement {
     const map = {};
 
     // 1. The charge manager's own device.
+    //    `device` may also be the Hyundai / Kia car itself, as in HMG Card's configuration.
     const mine = all.filter((e) => e.platform === DOMAIN);
-    let mgrDevice = cfg.device;
-    if (!mgrDevice) {
-      const s = mine.find((e) => e.translation_key === 'status' && e.entity_id.startsWith('sensor.'));
-      mgrDevice = s && s.device_id;
-    }
+    const cars = mine.filter((e) => e.translation_key === 'status' && e.entity_id.startsWith('sensor.'));
+    const kiaOf = (e) => ((hass.states[e.entity_id] || {}).attributes || {}).vehicle_devices;
+    const car = cfg.device
+      ? cars.find((e) => e.device_id === cfg.device) || cars.find((e) => (kiaOf(e) || {}).kia_uvo === cfg.device)
+      : cars[0];
+    const mgrDevice = car && car.device_id;
+    // Until every car has reported its devices, `device` may still turn out to match one.
+    this._unsettled = !!cfg.device && !car && cars.some((e) => !kiaOf(e));
     for (const e of mine) {
-      if (mgrDevice && e.device_id !== mgrDevice) continue;
+      if (!mgrDevice || e.device_id !== mgrDevice) continue;
       for (const [slot, [dom, tk]] of Object.entries(MGR)) {
         if (e.translation_key === tk && e.entity_id.startsWith(`${dom}.`)) map[`mgr_${slot}`] = e.entity_id;
       }
@@ -809,14 +813,21 @@ class EvseChargeCard extends HTMLElement {
     const ch = attrs.charger_entities || {};
     for (const slot of CHARGER_SLOTS) if (ch[slot]) map[`charger_${slot}`] = ch[slot];
 
-    // 3. Hyundai / Kia entities, found the HMG Card way.
-    const kiaDevice = attrs.vehicle_devices && attrs.vehicle_devices.kia_uvo;
-    const regs = all.filter((e) => e.platform === 'kia_uvo' && (!kiaDevice || e.device_id === kiaDevice));
+    // 3. Hyundai / Kia entities: the car's own, or else the first car found (never a mix of two).
+    const kia = all.filter((e) => e.platform === 'kia_uvo');
+    let kiaDevice = attrs.vehicle_devices && attrs.vehicle_devices.kia_uvo;
+    if (!kiaDevice && !car && cfg.device) kiaDevice = cfg.device;
+    if (!kiaDevice) {
+      const first = kia.find((e) => e.translation_key === 'ev_battery_percentage' && e.entity_id.startsWith('sensor.'));
+      kiaDevice = first && first.device_id;
+    }
+    const regs = kiaDevice ? kia.filter((e) => e.device_id === kiaDevice) : kia;
     const byKey = {};
     for (const e of regs) if (e.translation_key) byKey[`${e.entity_id.split('.')[0]}:${e.translation_key}`] = e.entity_id;
     let prefix = cfg.prefix;
-    if (!prefix && regs.length) {
-      const bid = byKey['sensor:ev_battery_percentage'];
+    if (!prefix && (regs.length || !car)) {
+      const bid = byKey['sensor:ev_battery_percentage'] ||
+        (!car && Object.keys(hass.states).find((id) => /^sensor\..+_ev_battery_level$/.test(id)));
       if (bid) prefix = bid.split('.')[1].replace(/_ev_battery_level$/, '');
     }
     for (const [slot, [dom, tk, suffix]] of Object.entries(SLOTS)) {
@@ -1148,7 +1159,7 @@ class EvseChargeCard extends HTMLElement {
     const statusAttrs = this._map && this._map.mgr_status && hass.states[this._map.mgr_status]
       ? hass.states[this._map.mgr_status].attributes : null;
     const attrSig = statusAttrs ? JSON.stringify([statusAttrs.vehicle_devices, statusAttrs.vehicle_entities, statusAttrs.charger_entities]) : null;
-    if (!this._map || this._entCount !== count || (attrSig && attrSig !== this._attrSig)) {
+    if (!this._map || this._unsettled || this._entCount !== count || (attrSig && attrSig !== this._attrSig)) {
       this._entCount = count;
       this._discover(hass);
     }
@@ -1167,7 +1178,7 @@ class EvseChargeCard extends HTMLElement {
     const soc = this._num('mgr_soc') ?? this._num('battery');
     const range = this._num('range') ?? this._num('total_range');
     const chargerState = a.charger_state;
-    const charging = chargerState === 'charging' || this._on('charging') === true;
+    const charging = a.charging === true || chargerState === 'charging' || this._on('charging') === true;
     const plugged = a.plugged === true || (a.plugged == null && this._on('plugged') === true) || charging;
     const ready = this._on('engine') === true;
     const climate = this._on('climate_on') === true;
@@ -1257,9 +1268,11 @@ class EvseChargeCard extends HTMLElement {
     } else if (state === 'held') {
       sub = a.trip_active ? 'Trip target reached' : 'Daily limit reached';
     } else if (plugged) {
-      sub = goal != null ? `Plugged in · target ${this._fmt(goal)}%` : 'Plugged in';
+      sub = goal != null ? `Plugged in · ${target != null ? 'target' : 'limit'} ${this._fmt(goal)}%` : 'Plugged in';
     } else if (target != null) {
       sub = a.trip_active ? `Trip target ${this._fmt(target)}%` : `Charges to ${this._fmt(target)}%`;
+    } else if (goal != null) {
+      sub = `Charge limit ${this._fmt(goal)}%`;
     } else if (soc && range) {
       sub = `≈ ${this._fmt(range / soc * 100)} ${el.rangeUnit.textContent} at 100%`;
     } else sub = 'Battery';
@@ -1431,7 +1444,7 @@ class EvseChargeCard extends HTMLElement {
       const cls = !id || !st ? 'miss' : BAD.has(String(st.state).toLowerCase()) ? 'unk' : 'ok';
       return `<tr class="${cls}"><td>${slot}</td><td>${esc(val)}</td><td class="eid">${esc(id || '')}</td></tr>`;
     }).join('');
-    this._el.debug.innerHTML = `<div class="dbg-head">Manager: ${esc(this._mgrDevice || 'not found')} · car: ${esc(this._kiaDevice || '–')} — red: no entity · grey: unknown/unavailable</div><table>${rows}</table>`;
+    this._el.debug.innerHTML = `<div class="dbg-head">Device: ${esc(this._mgrDevice || 'not found')} · ${esc(this._attrs().mode || 'no mode')} · Hyundai / Kia car: ${esc(this._kiaDevice || '–')} — red: no entity · grey: unknown/unavailable</div><table>${rows}</table>`;
   }
 
   _renderChips(ctx) {
@@ -1451,15 +1464,19 @@ class EvseChargeCard extends HTMLElement {
 }
 
 if (!customElements.get('evse-charge-card')) customElements.define('evse-charge-card', EvseChargeCard);
+// Earlier names, so dashboards made with HMG Card or Ioniq 5 Card keep working.
+for (const old of ['hmg-card', 'ioniq5-card']) {
+  if (!customElements.get(old)) customElements.define(old, class extends EvseChargeCard {});
+}
 
 window.customCards = window.customCards || [];
 if (!window.customCards.some((c) => c.type === 'evse-charge-card')) {
   window.customCards.push({
     type: 'evse-charge-card',
     name: 'EVSE Charge Card',
-    description: 'EV status and a charge-target slider for Local EVSE Charge Manager.',
+    description: 'EV range, battery and status, with a charge-target slider if charging control is on.',
     preview: true,
-    documentationURL: 'https://github.com/j-inc/local_evse_charge_manager',
+    documentationURL: 'https://github.com/j-inc/ev-charge-manager',
   });
 }
 

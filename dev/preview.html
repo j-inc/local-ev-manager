@@ -48,7 +48,9 @@
     door_lock: ['lock', 'door_lock'], outside_temperature: ['sensor', 'outside_temperature', '°F'],
     odometer: ['sensor', 'odometer', 'mi'], last_updated_at: ['sensor', 'last_updated_at'],
     device_tracker_location: ['device_tracker', 'location'], trunk_is_open: ['binary_sensor', 'trunk'],
-    ev_charge_limits_dc: ['number', 'dc_charging_limit', '%'],
+    ev_charge_limits_dc: ['number', 'dc_charging_limit', '%'], ev_charge_limits_ac: ['number', 'ac_charging_limit', '%'],
+    ev_battery_is_charging: ['binary_sensor', 'ev_battery_charge'], ev_charging_power: ['sensor', 'ev_charging_power', 'kW'],
+    ev_estimated_current_charge_duration: ['sensor', 'estimated_charge_duration', 'min'],
   };
 
   function mockHass(s, dark) {
@@ -57,8 +59,11 @@
       entities[id] = { entity_id: id, platform, translation_key: tk, device_id: device };
       states[id] = { entity_id: id, state: String(state), attributes };
     };
-    const attrs = {
-      target: 70, requested_target: 70, daily_limit: 70, car_limit: 90, min_target: 20, trip_active: false,
+    const attrs = s.readOnly ? {
+      mode: 'monitor', car_limit: 90, soc_source: 'kia_uvo', soc_estimated: false, soc_measured_at: ago(6), plugged: false,
+      charging: false, vehicle_devices: { kia_uvo: 'kia1' }, vehicle_entities: {}, ...s.attrs,
+    } : {
+      mode: 'control', target: 70, requested_target: 70, daily_limit: 70, car_limit: 90, min_target: 20, trip_active: false,
       soc_source: 'obd_ble', soc_estimated: false, soc_measured_at: ago(0), plugged: false, power_kw: null,
       vehicle_devices: { obd_ble: 'obd1', kia_uvo: 'kia1' },
       vehicle_entities: { obd_ble: { soc: 'sensor.obd_soc', aux_voltage: 'sensor.obd_12v', soh: 'sensor.obd_soh' } },
@@ -67,7 +72,7 @@
     };
     add('sensor.ev_status', D, 'status', 'mgr1', s.status, attrs);
     add('sensor.ev_soc', D, 'state_of_charge', 'mgr1', s.soc, { unit_of_measurement: '%' });
-    add('switch.ev_managed', D, 'managed', 'mgr1', s.status === 'disabled' ? 'off' : 'on');
+    if (!s.readOnly) add('switch.ev_managed', D, 'managed', 'mgr1', s.status === 'disabled' ? 'off' : 'on');
     for (const [tk, [dom, suffix, unit]] of Object.entries(KIA)) {
       const key = tk === 'device_tracker_location' ? 'location' : tk;
       const v = s.kia && s.kia[key];
@@ -101,11 +106,22 @@
     ['Parked, OBD-II only (no cloud)', { status: 'unplugged', soc: 58, v12: 11.9,
       attrs: { vehicle_devices: { obd_ble: 'obd1' }, charger_state: 'unplugged', soc_measured_at: ago(45) } }],
   ];
+  const readOnly = { ...kia, ev_charge_limits_ac: 80 };
+  scenarios.push(
+    ['Read-only: charging', { readOnly: true, status: 'charging', soc: 64,
+      kia: { ...readOnly, ev_battery_is_charging: 'on', ev_charging_power: 10.6, ev_estimated_current_charge_duration: 75 },
+      attrs: { charging: true, plugged: true, car_limit: 80 } }],
+    ['Read-only: parked, as custom:hmg-card', { readOnly: true, type: 'hmg-card', status: 'unplugged', soc: 58,
+      kia: { ...readOnly, trunk_is_open: 'on' }, attrs: { car_limit: 80 } }],
+  );
+  // ?only=read-only or ?only=control shows one mode
+  const only = new URLSearchParams(location.search).get('only');
   for (const col of ['light', 'dark']) {
     const host = document.getElementById(col);
     for (const [label, s] of scenarios) {
+      if (only && (only === 'read-only') !== !!s.readOnly) continue;
       const l = document.createElement('div'); l.className = 'label'; l.textContent = label; host.appendChild(l);
-      const card = document.createElement('evse-charge-card');
+      const card = document.createElement(s.type || 'evse-charge-card');
       card.setConfig(CARD);
       host.appendChild(card);
       card.hass = mockHass(s, col === 'dark');

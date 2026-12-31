@@ -1,10 +1,14 @@
-"""Local EVSE Charge Manager.
+"""EV Charge Manager.
 
-Charges your EV to a daily limit (say 70 %) by suspending the session at the
-charger, lets you raise it for a trip with a slider and a Confirm button, and
-goes back to the daily limit once the car has been driven. It all runs
-locally: car data from OBD-II over Bluetooth and/or the Hyundai/Kia cloud,
-charger control over OCPP.
+Shows your EV on a dashboard card and, if you choose so at setup, controls its
+charging too:
+
+* **Read-only** (:class:`~.monitor.ChargeMonitor`): the car's data from OBD-II
+  over Bluetooth, the Hyundai/Kia cloud or any sensor. No commands, ever.
+* **Charging control** (:class:`~.manager.ChargeManager`): also charges to a
+  daily limit (say 70 %) by suspending the session at the charger, lets you
+  raise it for a trip with a slider and a Confirm button, and goes back to the
+  daily limit once the car has been driven.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import config_validation as cv, device_registry as dr, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -34,19 +38,24 @@ from .const import (
     CONF_DRIVE_DROP,
     CONF_EFFICIENCY,
     CONF_MIN_TARGET,
+    CONF_MODE,
     CONF_RESUME_MARGIN,
     CONF_UNKNOWN_SOC,
     DOMAIN,
+    LEGACY_MODE,
     LIMIT_OPTIONS,
+    MODE_CONTROL,
     SERVICE_RESET_TARGET,
     SERVICE_SET_TARGET,
     VERSION,
 )
-from .manager import ChargeManager
+from .manager import ChargeManager, policy_store
+from .monitor import ChargeMonitor
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.NUMBER, Platform.SENSOR, Platform.SWITCH]
+MONITOR_PLATFORMS = [Platform.SENSOR]
+CONTROL_PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.NUMBER, Platform.SENSOR, Platform.SWITCH]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 # Options the manager can take without reloading.
@@ -61,7 +70,7 @@ LIVE_OPTIONS = {
     CONF_CLOUD_REFRESH,
 }
 
-type ManagerConfigEntry = ConfigEntry[ChargeManager]
+type ManagerConfigEntry = ConfigEntry[ChargeMonitor]
 
 TARGET_SCHEMA = vol.Schema(
     {
@@ -115,38 +124,57 @@ def _manager_for_call(hass: HomeAssistant, call: ServiceCall) -> ChargeManager:
         device = dr.async_get(hass).async_get(device_id)
         ids = device.config_entries if device else set()
         entries = [e for e in entries if e.entry_id in ids]
-    elif len(entries) > 1:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN, translation_key="which_car"
-        )
     if not entries:
         raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_found")
-    return entries[0].runtime_data
+    managers = [e.runtime_data for e in entries if isinstance(e.runtime_data, ChargeManager)]
+    if not managers:
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="read_only")
+    if len(managers) > 1:
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="which_car")
+    return managers[0]
+
+
+def _platforms(monitor: ChargeMonitor) -> list[Platform]:
+    return CONTROL_PLATFORMS if isinstance(monitor, ChargeManager) else MONITOR_PLATFORMS
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ManagerConfigEntry) -> bool:
-    manager = ChargeManager(hass, entry)
-    await manager.async_setup()
-    entry.runtime_data = manager
-    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if entry.data.get(CONF_MODE, LEGACY_MODE) == MODE_CONTROL:
+        monitor: ChargeMonitor = ChargeManager(hass, entry)
+    else:
+        monitor = ChargeMonitor(hass, entry)
+        await _async_forget_control(hass, entry)
+    await monitor.async_setup()
+    entry.runtime_data = monitor
+    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
+    await hass.config_entries.async_forward_entry_setups(entry, _platforms(monitor))
     return True
 
 
-async def _async_options_updated(hass: HomeAssistant, entry: ManagerConfigEntry) -> None:
-    """Limits and behaviour apply live; anything about the charger needs a reload."""
-    manager = entry.runtime_data
-    before, after = manager.options_snapshot, dict(entry.options)
+async def _async_forget_control(hass: HomeAssistant, entry: ManagerConfigEntry) -> None:
+    """Clear what control mode left behind, if this entry used to have it."""
+    await policy_store(hass, entry).async_remove()
+    registry = er.async_get(hass)
+    keep = {f"{entry.entry_id}_{key}" for key in ("status", "state_of_charge")}
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if entity.unique_id not in keep:
+            registry.async_remove(entity.entity_id)
+
+
+async def _async_entry_updated(hass: HomeAssistant, entry: ManagerConfigEntry) -> None:
+    """Limits and behaviour apply live; a new mode or charger needs a reload."""
+    monitor = entry.runtime_data
+    before, after = monitor.options_snapshot, dict(entry.options)
     changed = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
-    manager.options_snapshot = after
-    if changed <= LIVE_OPTIONS:
-        await manager.async_apply_options(after)
-    else:
+    monitor.options_snapshot = after
+    if dict(entry.data) != monitor.data_snapshot or not changed <= LIVE_OPTIONS:
         await hass.config_entries.async_reload(entry.entry_id)
+    elif isinstance(monitor, ChargeManager):
+        await monitor.async_apply_options(after)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ManagerConfigEntry) -> bool:
-    ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    ok = await hass.config_entries.async_unload_platforms(entry, _platforms(entry.runtime_data))
     if ok:
         await entry.runtime_data.async_unload()
     return ok

@@ -52,6 +52,7 @@ class Status(StrEnum):
     CHARGING = "charging"  # charging toward the target
     HOLDING = "holding"  # suspended by us at the target
     COMPLETE = "complete"  # the car stopped by itself (its own limit)
+    PLUGGED = "plugged"  # plugged in and not charging (read-only mode)
     WAITING = "waiting"  # plugged in, charging allowed, but no energy flowing yet
     NO_DATA = "no_data"  # plugged in, but no state of charge from any source
     CHARGER_OFFLINE = "charger_offline"

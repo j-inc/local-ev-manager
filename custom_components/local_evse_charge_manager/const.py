@@ -1,14 +1,21 @@
-"""Constants for Local EVSE Charge Manager."""
+"""Constants for EV Charge Manager."""
 
 from __future__ import annotations
 
 from typing import Final
 
 DOMAIN: Final = "local_evse_charge_manager"
-NAME: Final = "Local EVSE Charge Manager"
-VERSION: Final = "0.1.0"
+NAME: Final = "EV Charge Manager"
+VERSION: Final = "0.2.0"
 
 # ----- config entry data (set up once) ---------------------------------------
+CONF_MODE: Final = "mode"
+MODE_MONITOR: Final = "monitor"  # read-only: no charger, no commands
+MODE_CONTROL: Final = "control"
+MODES: Final = [MODE_MONITOR, MODE_CONTROL]
+# Entries made before there was a choice (0.1.0) have no mode; they all control a charger.
+LEGACY_MODE: Final = MODE_CONTROL
+
 CONF_VEHICLE_SOURCES: Final = "vehicle_sources"
 CONF_OBD_DEVICE: Final = "obd_device"
 CONF_KIA_DEVICE: Final = "kia_uvo_device"

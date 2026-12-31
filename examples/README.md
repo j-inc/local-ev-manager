@@ -10,4 +10,4 @@ taillight_position: 4.3% 41.4%
 charge_port_position: 8.4% 43.1%
 ```
 
-Any transparent PNG or WebP works. See "Positioning lamps on your own image" in the main README.
+Any transparent PNG or WebP works. See "Positioning lamps on your own image" in [docs/CARD.md](../docs/CARD.md).

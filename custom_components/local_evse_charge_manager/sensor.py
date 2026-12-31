@@ -13,15 +13,19 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from . import ManagerConfigEntry
 from .core import ChargerState, Status
 from .entity import ManagerEntity
+from .manager import ChargeManager
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ManagerConfigEntry, add: AddEntitiesCallback) -> None:
     m = entry.runtime_data
-    add([StatusSensor(m), SocSensor(m), TargetSensor(m), CompletionSensor(m), ChargerStateSensor(m)])
+    entities: list[ManagerEntity] = [StatusSensor(m), SocSensor(m)]
+    if isinstance(m, ChargeManager):
+        entities += [TargetSensor(m), CompletionSensor(m), ChargerStateSensor(m)]
+    add(entities)
 
 
 class StatusSensor(ManagerEntity, SensorEntity):
-    """What the manager is doing. Its attributes feed the dashboard card."""
+    """What the car (and charger) is doing. Its attributes feed the dashboard card."""
 
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = [s.value for s in Status]
@@ -32,8 +36,8 @@ class StatusSensor(ManagerEntity, SensorEntity):
         super().__init__(manager, "status")
 
     @property
-    def native_value(self) -> str:
-        return self.manager.status.value
+    def native_value(self) -> str | None:
+        return self.manager.status.value if self.manager.status else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

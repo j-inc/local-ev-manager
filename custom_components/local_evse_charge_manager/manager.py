@@ -1,4 +1,4 @@
-"""The charge manager: wires vehicle sources and a charger to the core policy.
+"""The charge manager: the monitor, plus a charger and the core policy.
 
 Flow, every time a relevant entity changes (and once a minute regardless):
 
@@ -16,18 +16,13 @@ other automations (solar charging, tariffs) that pause the charger.
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.debounce import Debouncer
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -51,8 +46,8 @@ from .const import (
     DEFAULT_RESUME_MARGIN,
     DEFAULT_UNKNOWN_SOC,
     DOMAIN,
-    EVALUATE_INTERVAL_SECONDS,
     MAX_REASSERTS,
+    MODE_CONTROL,
     STORAGE_VERSION,
 )
 from .core import (
@@ -61,19 +56,17 @@ from .core import (
     Decision,
     Evaluation,
     PolicySettings,
-    SocEstimate,
     SocTracker,
     Status,
 )
 from .core.status import derive_status
-from .vehicle import VehicleSource, build_sources
+from .monitor import ChargeMonitor
 
 _LOGGER = logging.getLogger(__name__)
 
 EVENT_TRIP_ENDED = f"{DOMAIN}_trip_ended"
 EVENT_COMMAND = f"{DOMAIN}_command"
 RETRY_AFTER_ERROR = timedelta(seconds=30)
-WATCHED_PLATFORMS = {"ocpp", "kia_uvo", "elm327_obdii_ble"}
 
 
 def settings_from_options(options: dict[str, Any]) -> PolicySettings:
@@ -87,29 +80,31 @@ def settings_from_options(options: dict[str, Any]) -> PolicySettings:
     )
 
 
-class ChargeManager:
+def policy_store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, Any]]:
+    """Where the trip target and any hold are kept across restarts."""
+    return Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+
+
+class ChargeManager(ChargeMonitor):
     """Runs one car + charger pair."""
 
+    mode = MODE_CONTROL
+
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
-        self.hass = hass
-        self.entry = entry
-        self.sources: list[VehicleSource] = build_sources(hass, entry.data)
+        super().__init__(hass, entry)
         self.charger: ChargerAdapter = build_charger(hass, entry.data, entry.options)
         self.policy = ChargePolicy(settings_from_options(entry.options))
         self.tracker = SocTracker(entry.options.get(CONF_CAPACITY), entry.options.get(CONF_EFFICIENCY, DEFAULT_EFFICIENCY))
-        self.options_snapshot = dict(entry.options)
-        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        self._store = policy_store(hass, entry)
 
         # User-facing state
         self.enabled = True
         self.requested_target: int | None = None  # the slider position before Confirm
 
         # Outputs of the last evaluation
-        self.soc: SocEstimate | None = None
         self.charger_state = ChargerState.UNKNOWN
-        self.plugged: bool | None = None
         self.evaluation: Evaluation | None = None
-        self.status = Status.WAITING
+        self.status: Status = Status.WAITING
         self.estimated_completion: datetime | None = None
 
         # Command bookkeeping
@@ -123,11 +118,11 @@ class ChargeManager:
         self.last_command: dict[str, Any] | None = None
         self._last_cloud_refresh: datetime | None = None
 
-        self._listeners: list[Callable[[], None]] = []
-        self._unsub_state: CALLBACK_TYPE | None = None
-        self._unsubs: list[CALLBACK_TYPE] = []
-        self._lock = asyncio.Lock()
-        self._debouncer = Debouncer(hass, _LOGGER, cooldown=1.0, immediate=True, function=self.async_evaluate)
+        self._released = False  # control is ending: send nothing more
+
+    @property
+    def model(self) -> str:
+        return f"{self.charger.label} · " + " + ".join(s.label for s in self.sources)
 
     # ----- lifecycle ---------------------------------------------------------
 
@@ -137,81 +132,33 @@ class ChargeManager:
         self.enabled = data.get("enabled", True)
         self.requested_target = data.get("requested_target")
         self.held_by_us = bool(data.get("held_by_us"))
-        self._resolve()
-        self._unsubs.append(self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_registry_updated))
-        self._unsubs.append(
-            async_track_time_interval(self.hass, self._on_interval, timedelta(seconds=EVALUATE_INTERVAL_SECONDS))
-        )
-        if self.hass.is_running:
-            self.hass.async_create_task(self.async_evaluate())
-        else:
-            self._unsubs.append(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._on_started))
+        await super().async_setup()
 
     async def async_unload(self) -> None:
-        for unsub in self._unsubs:
-            unsub()
-        self._unsubs.clear()
-        if self._unsub_state:
-            self._unsub_state()
-            self._unsub_state = None
-        self._debouncer.async_cancel()
+        await super().async_unload()
         await self._store.async_save(self._stored())
 
-    def _resolve(self) -> None:
-        for source in self.sources:
-            source.resolve()
+    async def async_release_control(self) -> None:
+        """Lift any hold before control ends, so the charger isn't left suspended.
+
+        Raises if the charger can't take the command; control then carries on.
+        """
+        async with self._lock:
+            if self.held_by_us:
+                if self.charger.state() is ChargerState.UNAVAILABLE:
+                    # Commands to an offline charger can be skipped silently.
+                    raise HomeAssistantError("The charger is offline")
+                await self.charger.async_release()
+                self.held_by_us = False
+                self._resume_pending = False
+            self._released = True
+
+    def _resolve_adapters(self) -> None:
+        super()._resolve_adapters()
         self.charger.resolve()
-        if self._unsub_state:
-            self._unsub_state()
-        ids = set(self.charger.tracked_entities())
-        for source in self.sources:
-            ids |= source.tracked_entities()
-        self._unsub_state = async_track_state_change_event(self.hass, sorted(ids), self._on_state_change)
 
-    @callback
-    def _on_started(self, _event: Event) -> None:
-        self._resolve()
-        self.hass.async_create_task(self.async_evaluate())
-
-    @callback
-    def _on_registry_updated(self, event: Event) -> None:
-        # An entity we use (or could use) was added, removed or renamed.
-        entity_id = event.data.get("entity_id")
-        old_id = event.data.get("old_entity_id")
-        tracked = self.charger.tracked_entities().union(*(s.tracked_entities() for s in self.sources))
-        entry = er.async_get(self.hass).async_get(entity_id) if entity_id else None
-        if entity_id in tracked or old_id in tracked or (entry is not None and entry.platform in WATCHED_PLATFORMS):
-            self._resolve()
-            self.schedule_evaluate()
-
-    @callback
-    def _on_state_change(self, _event: Event) -> None:
-        self.schedule_evaluate()
-
-    @callback
-    def _on_interval(self, _now: datetime) -> None:
-        self.schedule_evaluate()
-
-    @callback
-    def schedule_evaluate(self) -> None:
-        self.hass.async_create_task(self._debouncer.async_call())
-
-    # ----- listeners (entities) ----------------------------------------------
-
-    @callback
-    def async_add_listener(self, update: Callable[[], None]) -> CALLBACK_TYPE:
-        self._listeners.append(update)
-
-        @callback
-        def remove() -> None:
-            self._listeners.remove(update)
-
-        return remove
-
-    @callback
-    def _notify(self) -> None:
-        for update in list(self._listeners):
-            update()
+    def _tracked_entities(self) -> set[str]:
+        return super()._tracked_entities() | self.charger.tracked_entities()
 
     # ----- persistence -----------------------------------------------------------
 
@@ -273,42 +220,32 @@ class ChargeManager:
 
     # ----- evaluation ----------------------------------------------------------------
 
-    def _plugged(self) -> bool | None:
-        from_charger = self.charger_state.plugged_in
-        if from_charger is not None:
-            return from_charger
-        votes = [p for s in self.sources if (p := s.plugged()) is not None]
-        if any(votes):
-            return True
-        return False if votes else None
-
-    async def async_evaluate(self) -> None:
-        async with self._lock:
-            now = dt_util.utcnow()
-            self.soc = self.tracker.update((s.soc() for s in self.sources), self.charger.energy_kwh())
-            self.charger_state = self.charger.state()
-            self.plugged = self._plugged()
-            charging = self.charger_state.delivering or any(s.charging() for s in self.sources)
-            ev = self.policy.evaluate(
-                self.soc.value if self.soc else None,
-                self.plugged,
-                charging=charging,
-                enabled=self.enabled,
-                now=now,
-            )
-            if ev.trip_ended:
-                _LOGGER.info("Back to the daily limit of %s%%: the car was driven", ev.target)
-                self.requested_target = ev.target
-                self.hass.bus.async_fire(EVENT_TRIP_ENDED, {"entry_id": self.entry.entry_id, **(self.policy.last_trip or {})})
-            if self.requested_target is None:
-                self.requested_target = ev.target
-            self.evaluation = ev
-            self.status = derive_status(ev, self.charger_state)
-            self.estimated_completion = self._eta(now)
-            await self._apply(ev.decision, now)
-            await self._maybe_refresh_cloud(now)
-            self._save()
-        self._notify()
+    async def _evaluate(self, now: datetime) -> None:
+        self.soc = self.tracker.update((s.soc() for s in self.sources), self.charger.energy_kwh())
+        self.charger_state = self.charger.state()
+        self.plugged = self.charger_state.plugged_in
+        if self.plugged is None:
+            self.plugged = self._vote([s.plugged() for s in self.sources])
+        self.charging = self.charger_state.delivering or any(s.charging() for s in self.sources)
+        ev = self.policy.evaluate(
+            self.soc.value if self.soc else None,
+            self.plugged,
+            charging=self.charging,
+            enabled=self.enabled,
+            now=now,
+        )
+        if ev.trip_ended:
+            _LOGGER.info("Back to the daily limit of %s%%: the car was driven", ev.target)
+            self.requested_target = ev.target
+            self.hass.bus.async_fire(EVENT_TRIP_ENDED, {"entry_id": self.entry.entry_id, **(self.policy.last_trip or {})})
+        if self.requested_target is None:
+            self.requested_target = ev.target
+        self.evaluation = ev
+        self.status = derive_status(ev, self.charger_state)
+        self.estimated_completion = self._eta(now)
+        await self._apply(ev.decision, now)
+        await self._maybe_refresh_cloud(now)
+        self._save()
 
     def _eta(self, now: datetime) -> datetime | None:
         """When the car should reach the target, from power and battery size."""
@@ -323,6 +260,8 @@ class ChargeManager:
         return now + timedelta(hours=kwh / power)
 
     async def _apply(self, decision: Decision, now: datetime) -> None:
+        if self._released:
+            return
         if not self.charger.ready:
             self.last_error = "The charger's control entity wasn't found"
             return
@@ -399,8 +338,8 @@ class ChargeManager:
     def card_attributes(self) -> dict[str, Any]:
         s = self.policy.settings
         trip = self.policy.trip
-        devices = {src.key: src.device_id for src in self.sources if src.device_id}
         return {
+            **super().card_attributes(),
             "target": self.target,
             "requested_target": self.requested_target,
             "daily_limit": s.daily_limit,
@@ -409,18 +348,29 @@ class ChargeManager:
             "trip_active": trip is not None,
             "trip_target": trip.target if trip else None,
             "trip_set_at": trip.set_at.isoformat() if trip else None,
-            "soc": self.soc.value if self.soc else None,
-            "soc_source": self.soc.source if self.soc else None,
-            "soc_estimated": self.soc.estimated if self.soc else None,
-            "soc_measured_at": self.soc.measured_at.isoformat() if self.soc else None,
             "charger_state": self.charger_state.value,
-            "plugged": self.plugged,
             "power_kw": self.charger.power_kw(),
             "held_by_us": self.held_by_us,
             "estimated_completion": self.estimated_completion.isoformat() if self.estimated_completion else None,
             "last_error": self.last_error,
-            "vehicle_devices": devices,
-            "vehicle_entities": {src.key: dict(src.slots) for src in self.sources},
             "charger_entities": dict(self.charger.slots),
-            "config_entry_id": self.entry.entry_id,
+        }
+
+    def diagnostics(self) -> dict[str, Any]:
+        ev = self.evaluation
+        settings = self.policy.settings
+        return {
+            **super().diagnostics(),
+            "evaluation": {"decision": ev.decision.value, "target": ev.target, "reason": ev.reason} if ev else None,
+            "policy": self.policy.to_dict(),
+            "settings": {k: getattr(settings, k) for k in settings.__slots__},
+            "charger": {
+                **self.charger.describe(),
+                "state": self.charger_state.value,
+                "power_kw": self.charger.power_kw(),
+                "energy_kwh": self.charger.energy_kwh(),
+            },
+            "held_by_us": self.held_by_us,
+            "last_command": self.last_command,
+            "last_error": self.last_error,
         }

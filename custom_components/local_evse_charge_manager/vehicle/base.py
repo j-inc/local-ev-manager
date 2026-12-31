@@ -101,6 +101,10 @@ class VehicleSource(ABC):
         """Whether the car reports that it is charging, or None if unknown."""
         return state_bool(self.hass, self.slots.get("charging"))
 
+    def car_limit(self) -> float | None:
+        """The charge limit set in the car, if the source reports it. Default: unknown."""
+        return None
+
     async def async_refresh(self) -> None:
         """Ask for fresh data, if the source supports it. Default: nothing."""
         return

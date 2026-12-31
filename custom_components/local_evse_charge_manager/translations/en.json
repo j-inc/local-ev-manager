@@ -3,10 +3,14 @@
     "step": {
       "user": {
         "title": "Your car",
-        "description": "Where should the car's state of charge come from? Choose more than one and the most recent reading is used.",
+        "description": "Choose what the integration should do and where the car's data comes from. With more than one source, the most recent reading is used.",
         "data": {
           "name": "Name",
+          "mode": "What it should do",
           "vehicle_sources": "Vehicle data"
+        },
+        "data_description": {
+          "mode": "Read-only never sends a command to the car or charger. You can switch at any time with Reconfigure."
         }
       },
       "obd_ble": {
@@ -94,6 +98,16 @@
           "charge_efficiency": "Share of the energy from the charger that reaches the battery. 0.9 is typical for AC charging.",
           "cloud_refresh_minutes": "Only with Hyundai / Kia Connect, and only while charging toward a target below the car limit. 0 turns it off."
         }
+      },
+      "reconfigure": {
+        "title": "Read-only or charging control",
+        "description": "Choose what {name} should do. Going read-only lifts any hold on the charger and removes the charging entities.",
+        "data": {
+          "mode": "What it should do"
+        },
+        "data_description": {
+          "mode": "Charging control asks for your charger and limits next. Choose it again to change the charger."
+        }
       }
     },
     "error": {
@@ -110,10 +124,12 @@
       "min_above_daily": "The lowest target can't be above the daily limit."
     },
     "abort": {
-      "already_configured": "This charger is already managed.",
+      "already_configured": "This car or charger is already set up.",
       "obd_missing": "Set up the ELM327 OBD-II BLE integration (github.com/tronikos/elm327_obdii_ble) with your car's OBDb profile first.",
       "kia_missing": "Set up the Kia Uvo / Hyundai Bluelink integration first.",
-      "ocpp_missing": "Set up the OCPP integration (github.com/lbbrhzn/ocpp) and connect your charger to it first."
+      "ocpp_missing": "Set up the OCPP integration (github.com/lbbrhzn/ocpp) and connect your charger to it first.",
+      "reconfigure_successful": "The change was saved.",
+      "release_failed": "Charging is held at the charger and the hold couldn't be lifted, so nothing was changed. Check that the charger is online and try again."
     }
   },
   "options": {
@@ -155,6 +171,12 @@
     }
   },
   "selector": {
+    "mode": {
+      "options": {
+        "monitor": "Read-only: show the car on a dashboard",
+        "control": "Charging control: also charge to a daily limit and trip targets"
+      }
+    },
     "vehicle_sources": {
       "options": {
         "obd_ble": "OBD-II over Bluetooth (ELM327 OBD-II BLE)",
@@ -196,12 +218,19 @@
           "waiting": "Waiting",
           "no_data": "No battery data",
           "charger_offline": "Charger offline",
-          "fault": "Charger fault"
+          "fault": "Charger fault",
+          "plugged": "Plugged in"
         }
       },
-      "state_of_charge": { "name": "State of charge" },
-      "charge_target": { "name": "Charge target" },
-      "estimated_completion": { "name": "Estimated completion" },
+      "state_of_charge": {
+        "name": "State of charge"
+      },
+      "charge_target": {
+        "name": "Charge target"
+      },
+      "estimated_completion": {
+        "name": "Estimated completion"
+      },
       "charger_state": {
         "name": "Charger state",
         "state": {
@@ -217,20 +246,36 @@
       }
     },
     "number": {
-      "requested_target": { "name": "Target to confirm" },
-      "daily_limit": { "name": "Daily charge limit" },
-      "car_limit": { "name": "Car's charge limit" }
+      "requested_target": {
+        "name": "Target to confirm"
+      },
+      "daily_limit": {
+        "name": "Daily charge limit"
+      },
+      "car_limit": {
+        "name": "Car's charge limit"
+      }
     },
     "button": {
-      "confirm_target": { "name": "Confirm target" },
-      "reset_target": { "name": "Back to daily limit" }
+      "confirm_target": {
+        "name": "Confirm target"
+      },
+      "reset_target": {
+        "name": "Back to daily limit"
+      }
     },
     "switch": {
-      "managed": { "name": "Charge management" }
+      "managed": {
+        "name": "Charge management"
+      }
     },
     "binary_sensor": {
-      "trip_active": { "name": "Trip target" },
-      "holding": { "name": "Charging held" }
+      "trip_active": {
+        "name": "Trip target"
+      },
+      "holding": {
+        "name": "Charging held"
+      }
     }
   },
   "services": {
@@ -238,22 +283,44 @@
       "name": "Set charge target",
       "description": "Charge to this level. Anything other than the daily limit is a trip target, which goes back to the daily limit after the car is driven.",
       "fields": {
-        "target": { "name": "Target", "description": "Charge level in percent. Kept between the lowest target and the car's limit." },
-        "device_id": { "name": "Charge manager", "description": "Which car, if you manage more than one." },
-        "config_entry_id": { "name": "Config entry", "description": "Alternative to choosing the device." }
+        "target": {
+          "name": "Target",
+          "description": "Charge level in percent. Kept between the lowest target and the car's limit."
+        },
+        "device_id": {
+          "name": "Charge manager",
+          "description": "Which car, if you manage more than one."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Alternative to choosing the device."
+        }
       }
     },
     "reset_charge_target": {
       "name": "Back to daily limit",
       "description": "Drop the trip target and charge to the daily limit again.",
       "fields": {
-        "device_id": { "name": "Charge manager", "description": "Which car, if you manage more than one." },
-        "config_entry_id": { "name": "Config entry", "description": "Alternative to choosing the device." }
+        "device_id": {
+          "name": "Charge manager",
+          "description": "Which car, if you manage more than one."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Alternative to choosing the device."
+        }
       }
     }
   },
   "exceptions": {
-    "which_car": { "message": "More than one car is managed: choose which one." },
-    "not_found": { "message": "No charge manager found for that device or entry." }
+    "which_car": {
+      "message": "More than one car is managed: choose which one."
+    },
+    "not_found": {
+      "message": "No car found for that device or entry."
+    },
+    "read_only": {
+      "message": "That car is set up as read-only. Turn on charging control with Reconfigure on the integration's page."
+    }
   }
 }

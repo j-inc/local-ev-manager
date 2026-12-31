@@ -9,7 +9,7 @@ custom_components/local_evse_charge_manager/
 │   ├── models.py      ChargerState, Decision, Status, SocReading, SocEstimate
 │   ├── soc.py         SocTracker: picks the freshest reading, estimates from charger energy
 │   ├── policy.py      ChargePolicy: daily limit, trip targets, hold/charge, hysteresis
-│   └── status.py      evaluation + charger state → the status shown to the user
+│   └── status.py      the status shown to the user, for each mode
 ├── vehicle/         Car data sources (adapters over other integrations)
 │   ├── base.py        VehicleSource
 │   ├── obd_ble.py     ELM327 OBD-II BLE (OBDb signals)
@@ -20,13 +20,31 @@ custom_components/local_evse_charge_manager/
 │   ├── ocpp.py        OCPP integration: session limit / maximum current / charge control
 │   ├── kia_uvo_cloud.py  cloud start/stop through the car (example of a cloud adapter)
 │   └── switch.py      any switch
-├── manager.py       ChargeManager: wires sources and charger to the core, sends commands
-├── config_flow.py   setup and options
+├── monitor.py       ChargeMonitor: read-only mode. Reads the sources, no commands
+├── manager.py       ChargeManager(ChargeMonitor): adds the charger and policy, sends commands
+├── config_flow.py   setup, reconfigure (change the mode or charger) and options
 ├── sensor.py, number.py, button.py, switch.py, binary_sensor.py
 └── frontend/        the built card (source in card/, build with scripts/build_card.py)
 ```
 
+## The two modes
+
+`CONF_MODE` in the entry's data picks the class: `monitor` runs `ChargeMonitor`, `control` runs
+`ChargeManager`. Entries without a mode come from 0.1.0 and mean `control`.
+
+- **Keep `ChargeMonitor` free of commands.** It never builds a charger adapter and calls no services;
+  that's what makes read-only a guarantee rather than a setting. Anything that acts belongs in
+  `ChargeManager`.
+- Read-only entries only set up the sensor platform, with `status` and `state_of_charge`. On setup they
+  also remove the entities and stored state that control mode left behind.
+- Leaving control, or changing charger, goes through `ChargeManager.async_release_control()`, which lifts
+  any hold first. If that fails, the reconfigure flow aborts and control carries on.
+- The card reads the mode from the **Status** sensor's attributes. Without a `target` there, it hides the
+  slider.
+
 ## The loop
+
+This is control mode; read-only does the first half of steps 1 and 2.
 
 Whenever an entity the manager uses changes (debounced by 1 s), and once a minute regardless:
 
